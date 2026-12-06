@@ -889,6 +889,10 @@ class App(ttk.Frame):
                            selectbackground="#c62828", highlightthickness=0, borderwidth=0)
         lista.grid(row=2, column=1, sticky="w", padx=6)
 
+        # combo va ANTES de refresca(): refresca lo toca al pintarse
+        combo = ttk.Label(cuerpo, text="", foreground="#e6e6e6")
+        combo.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
         def refresca():
             lista.delete(0, "end")
             for t in teclas:
@@ -910,10 +914,6 @@ class App(ttk.Frame):
                 del teclas[sel[0]]
                 refresca()
         ttk.Button(cuerpo, text="Quitar", command=quitar).grid(row=3, column=1, sticky="w", padx=6)
-
-        combo = ttk.Label(cuerpo, text="", foreground="#e6e6e6")
-        combo.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        refresca()
 
         error = ttk.Label(cuerpo, text="", foreground="#ff8a80")
         error.grid(row=5, column=0, columnspan=3, sticky="w")
@@ -992,18 +992,21 @@ class App(ttk.Frame):
         tecla_lbl.grid(row=1, column=2, sticky="w")
 
         mouse_var = tk.StringVar(value=(accion.get("mouse") if accion else "") or "")
+
+        # limpiar_tecla va ANTES de los radiobotones: su comando se mira al
+        # crearlos (reventaba al abrir «Bucle…»)
+        def limpiar_tecla():
+            nonlocal tecla
+            tecla = None
+            refresca_tecla()
+            refresca_combo()
+
         fila = ttk.Frame(cuerpo)
         fila.grid(row=2, column=0, columnspan=3, sticky="w", pady=(2, 0))
         ttk.Label(fila, text="o botón del mouse:").pack(side="left")
         for clave, texto in acciones.RATON.items():
             ttk.Radiobutton(fila, value=clave, variable=mouse_var, text=texto,
                             command=limpiar_tecla).pack(side="left", padx=3)
-
-        def limpiar_tecla():
-            nonlocal tecla
-            tecla = None
-            refresca_tecla()
-            refresca_combo()
 
         ttk.Label(cuerpo, text="cada").grid(row=3, column=0, sticky="w", pady=(6, 0))
         intervalo = tk.IntVar(value=accion["intervalo"] if accion else 60)
@@ -1089,46 +1092,80 @@ class App(ttk.Frame):
         win.grab_set()
 
     def _dialogo_base(self):
-        """Cambiar las teclas base del disparador de las acciones."""
-        base = [dict(t) for t in self.acciones.base]
+        """Cambiar las teclas base del disparador de las acciones.
+
+        Puede haber 1, 2 o 3: una casilla vacía es una tecla que NO se usa
+        (el disparo funciona igual con menos teclas en la combinación).
+        """
+        slots = [dict(self.acciones.base[i]) if i < len(self.acciones.base) else None
+                 for i in range(acciones.MAX_BASE)]
         win = tk.Toplevel(self)
         win.title("Teclas base del disparador")
         win.configure(bg=PANEL)
         win.resizable(False, False)
         win.transient(self)
         ttk.Label(win, text="Estas teclas van siempre en la combinación que disparan las "
-                            "teclas G.\nCámbialas si molestan a un juego o a un programa.",
+                            "teclas G.\nCámbialas si molestan a un juego o a un programa.\n"
+                            "Una casilla vacía no se usa: vale 1, 2 o 3 teclas.",
                   padding=(16, 10), justify="left").pack()
         cuerpo = ttk.Frame(win)
         cuerpo.pack()
 
+        botones = []
+
+        def refresca():
+            for i, b in enumerate(botones):
+                b.configure(text=slots[i]["nombre"] if slots[i] else "— sin usar —")
+
         def cambiar(i):
             nuevas = self._capturar_teclas(win, f"Tecla base {i + 1}…", maximo=1)
             if nuevas:
-                base[i] = nuevas[0]
-                botones[i].configure(text=base[i]["nombre"])
+                slots[i] = nuevas[0]
+                refresca()
 
-        botones = []
+        def vaciar(i):
+            slots[i] = None
+            refresca()
+
         for i in range(acciones.MAX_BASE):
-            ttk.Label(cuerpo, text=f"Tecla {i + 1}").grid(row=i, column=0, sticky="w", padx=(0, 6))
-            b = ttk.Button(cuerpo, text=base[i]["nombre"] if i < len(base) else "—",
-                           width=14, command=lambda i=i: cambiar(i))
+            ttk.Label(cuerpo, text=f"Tecla {i + 1}").grid(row=i, column=0, sticky="w",
+                                                          padx=(0, 6))
+            b = ttk.Button(cuerpo, width=14, command=lambda i=i: cambiar(i))
             b.grid(row=i, column=1, pady=2)
             botones.append(b)
+            ttk.Button(cuerpo, text="Vaciar", command=lambda i=i: vaciar(i)).grid(
+                row=i, column=2, padx=6)
+        refresca()
+        error = ttk.Label(win, text="", foreground="#ff8a80")
+        error.pack()
+
+        def aceptar():
+            vistos, base = set(), []
+            for t in slots:               # sin repetidas: la misma en dos casillas
+                if t is not None and (t["mod"], t["hid"]) not in vistos:
+                    vistos.add((t["mod"], t["hid"]))
+                    base.append(t)
+            if not base:
+                error.configure(text="Deja al menos una tecla base: sin ninguna, las "
+                                     "teclas G no pueden disparar nada.")
+                return
+            if base != self.acciones.base:
+                self.acciones.base = base
+                self.acciones.save()
+                self._macros_sucias = True
+                self._refresh_acciones()
+                self.status.set("Teclas base cambiadas: guarda las macros para que las "
+                                "teclas G disparen con la combinación nueva.")
+            win.destroy()
+
         ttk.Label(win, foreground="#a0a0a0",
                   text="Las macros de disparo se regeneran al guardar.").pack(pady=(4, 0))
         fila = ttk.Frame(win)
         fila.pack(pady=10)
-        ttk.Button(fila, text="Listo", style="Accent.TButton", command=win.destroy).pack(side="left")
+        ttk.Button(fila, text="Listo", style="Accent.TButton", command=aceptar).pack(side="left")
+        ttk.Button(fila, text="Cancelar", command=win.destroy).pack(side="left", padx=6)
+        win.bind("<Escape>", lambda e: win.destroy())
         win.grab_set()
-        self.wait_window(win)
-        if len(base) == acciones.MAX_BASE and base != self.acciones.base:
-            self.acciones.base = base
-            self.acciones.save()
-            self._macros_sucias = True
-            self._refresh_acciones()
-            self.status.set("Teclas base cambiadas: guarda las macros para que las teclas G "
-                            "disparen con la combinación nueva.")
 
     # --- eventos del gancho y del vigilante ----------------------------------
 
@@ -1214,6 +1251,16 @@ class App(ttk.Frame):
         self.profile_dup_btn.pack(side="left", padx=4)
         self.profile_del_btn = ttk.Button(row, text="Borrar", command=self._profile_delete)
         self.profile_del_btn.pack(side="left")
+        row2 = ttk.Frame(left)
+        row2.pack(fill="x", pady=(6, 0))
+        self.perfil_activo_var = tk.BooleanVar(value=True)
+        self.perfil_activo_btn = ttk.Checkbutton(
+            row2, text="Activo", variable=self.perfil_activo_var,
+            command=self._perfil_activo_cambiado)
+        self.perfil_activo_btn.pack(side="left")
+        ttk.Label(left, foreground="#a0a0a0", wraplength=170, justify="left", text=(
+            "Los desactivados no se aplican aunque arranque su programa.")).pack(
+            anchor="w", pady=(2, 0))
 
         right = ttk.Frame(body)
         right.grid(row=0, column=1, sticky="nw")
@@ -1280,10 +1327,13 @@ class App(ttk.Frame):
         return frame
 
     def _refresh_profiles(self, select=None):
-        self.profile_list.delete(0, "end")
-        for nombre in self.perfiles.nombres():
-            self.profile_list.insert("end", nombre)
         nombres = self.perfiles.nombres()
+        self._filas = list(nombres)          # fila elegida → nombre (sin la marca)
+        self.profile_list.delete(0, "end")
+        for nombre in nombres:
+            data = self.perfiles.get(nombre) or {}
+            marca = "●" if data.get("activo", True) else "○"
+            self.profile_list.insert("end", f"{marca} {nombre}")
         if select and select in nombres:
             self.profile_list.selection_set(nombres.index(select))
         elif nombres and not self.profile_list.curselection():
@@ -1293,7 +1343,8 @@ class App(ttk.Frame):
 
     def _profile_nombre(self):
         sel = self.profile_list.curselection()
-        return self.profile_list.get(sel[0]) if sel else None
+        filas = getattr(self, "_filas", [])
+        return filas[sel[0]] if sel and sel[0] < len(filas) else None
 
     def _profile_selected(self):
         nombre = self._profile_nombre()
@@ -1309,8 +1360,10 @@ class App(ttk.Frame):
         estado = ["!disabled"] if hay else ["disabled"]
         for btn in (self.profile_dup_btn, self.profile_del_btn, self.profile_save_btn,
                     self.profile_saveas_btn, self.profile_to_editor_btn,
-                    self.profile_apply_btn, self.apply_target):
+                    self.profile_apply_btn, self.apply_target, self.perfil_activo_btn):
             btn.state(estado)
+        if data is not None:
+            self.perfil_activo_var.set(bool(data.get("activo", True)))
         self.profile_save_btn.configure(
             text="Guardar cambios *" if hay and self.profile_dirty else "Guardar cambios")
         if data is None:
@@ -1376,6 +1429,7 @@ class App(ttk.Frame):
         data = self.profile_editor.get_data()
         data["programa"] = viejo.get("programa")
         data["destino"] = viejo.get("destino")
+        data["activo"] = viejo.get("activo", True)
         self.perfiles.update(nombre, data)
         self.perfiles.save()
         self._refresh_profiles(select=nombre)
@@ -1475,6 +1529,25 @@ class App(ttk.Frame):
         self._rebuild_mapa()
         self.status.set(f"«{nombre}» ya no tiene programa asignado.")
 
+    def _perfil_activo_cambiado(self):
+        """Activa o desactiva el perfil elegido (los desactivados no se
+        aplican aunque arranque su programa: sirve para tener varios y
+        usar solo algunos)."""
+        nombre = self._profile_nombre()
+        if not nombre:
+            return
+        data = dict(self.perfiles.get(nombre) or {})
+        data["activo"] = bool(self.perfil_activo_var.get())
+        self.perfiles.update(nombre, data)
+        self.perfiles.save()
+        self._refresh_profiles(select=nombre)
+        self._rebuild_mapa()
+        if data["activo"]:
+            self.status.set(f"Perfil «{nombre}» activo: su programa lo carga al arrancar.")
+        else:
+            self.status.set(f"Perfil «{nombre}» desactivado: no se aplicará aunque "
+                            "arranque su programa.")
+
     def _destino_changed(self):
         nombre = self._profile_nombre()
         data = self.perfiles.get(nombre) if nombre else None
@@ -1494,13 +1567,17 @@ class App(ttk.Frame):
     # --- motor de perfiles por programa ---------------------------------------
 
     def _rebuild_mapa(self):
-        """Los programas a vigilar: los perfiles con programa y destino."""
+        """Los programas a vigilar: los perfiles ACTIVOS con programa y destino."""
         mapa = {}
         for nombre, data in self.perfiles.items.items():
-            if data.get("programa") and data.get("destino") is not None:
+            if data.get("activo", True) and data.get("programa") \
+                    and data.get("destino") is not None:
                 mapa[data["programa"]] = {"perfil": nombre, "destino": int(data["destino"])}
-        self.motor.mapa(mapa)
+        inst = self.motor.mapa(mapa)
         self._vigilante.vigilar(set(mapa))
+        if inst is not None:
+            # el perfil que mandaba dejó de estar activo: devolver el teclado
+            self._ejecutar_instruccion(inst, inst.get("exe", ""))
         if hasattr(self, "programas_lbl"):
             self._refresca_estado_programas()
 

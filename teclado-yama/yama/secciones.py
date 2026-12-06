@@ -140,6 +140,26 @@ def describe(sec: dict) -> str:
     return f"{base} — {efecto.nombre}"
 
 
+def degradado_entre(elegidas, color_a, color_b):
+    """Las secciones elegidas repintadas con un degradado entre dos colores.
+
+    En orden de lista: la primera queda con ``color_a``, la última con
+    ``color_b`` y cada una de las de en medio con la mezcla que le toca (una
+    sección, un paso del degradado). Devuelve copias; None si vienen menos
+    de dos secciones (con una no hay degradado posible).
+    """
+    if not isinstance(elegidas, (list, tuple)) or len(elegidas) < 2:
+        return None
+    a = _color(color_a, COLOR_DEFECTO)
+    b = _color(color_b, COLOR2_DEFECTO)
+    resultado = []
+    for i, sec in enumerate(elegidas):
+        nueva = dict(sec)
+        nueva["color"] = _mezcla(a, b, i / (len(elegidas) - 1))
+        resultado.append(nueva)
+    return resultado
+
+
 # --- render ------------------------------------------------------------------
 
 def _mezcla(a, b, t: float):

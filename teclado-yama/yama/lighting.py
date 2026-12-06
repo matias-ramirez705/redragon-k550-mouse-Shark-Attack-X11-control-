@@ -388,21 +388,26 @@ class LightingTab(ttk.Frame):
             marco.columnconfigure(c, weight=1)
 
     def _build_sections(self, parent):
-        """Las secciones: desplegable + crear + borrar la elegida."""
+        """Las secciones: desplegable + crear/editar + cargar + borrar."""
         marco = ttk.LabelFrame(parent, text="Secciones", padding=(6, 4))
         marco.pack(fill="x", pady=(8, 0))
         fila = ttk.Frame(marco)
         fila.pack(fill="x")
-        self.section_box = ttk.Combobox(fila, state="readonly", width=22)
+        self.section_box = ttk.Combobox(fila, state="readonly", width=16)
         self.section_box.pack(side="left", padx=(0, 4))
-        ttk.Button(fila, text="Editar secciones…", command=self._open_sections).pack(
+        ttk.Button(fila, text="Crear/Editar", command=self._open_sections).pack(
             side="left", padx=2)
-        ttk.Button(fila, text="Borrar", command=self._borrar_seccion).pack(side="left")
+        fila2 = ttk.Frame(marco)
+        fila2.pack(fill="x", pady=(4, 0))
+        ttk.Button(fila2, text="Cargar", command=self._cargar_seccion).pack(
+            side="left", padx=2)
+        ttk.Button(fila2, text="Borrar", command=self._borrar_seccion).pack(side="left")
         self.section_lbl = ttk.Label(marco, text="ninguna", foreground=MUTED)
         self.section_lbl.pack(anchor="w", pady=(3, 0))
         ttk.Label(marco, foreground=MUTED, wraplength=430, justify="left", text=(
-            "Una sección es un grupo de teclas con su color (o degradado). "
-            "El desplegable lista las del perfil; «Borrar» quita la elegida.")).pack(
+            "Una sección es un grupo de teclas con su color (o degradado). El "
+            "desplegable lista las del perfil: «Cargar» aplica al teclado la que "
+            "elijas (sola, sin tocar las demás) y «Borrar» la quita.")).pack(
             anchor="w", pady=(2, 0))
 
     # --- ventana que cambia de tamaño ---------------------------------------
@@ -476,6 +481,43 @@ class LightingTab(ttk.Frame):
                   if s.get("resto") or s["nombre"] != nombre]
         self._set_sections(nuevas)
         self.app.status.set(f"Sección «{nombre}» borrada. Falta «Aplicar al teclado».")
+
+    def _cargar_seccion(self):
+        """Aplica al teclado la sección elegida en el desplegable (sola).
+
+        Repinta SOLO sus teclas con su color (o su degradado) y escribe el
+        resultado: las demás teclas quedan como estaban, aunque pertenezcan
+        a otras secciones. Así se pueden ir probando las secciones guardadas
+        una por una, sin abrirlas en el editor.
+        """
+        nombre = self.section_box.get()
+        secs = self.current_sections()
+        if not secs or nombre == SIN_SECCIONES:
+            return
+        sec = next((s for s in secs if not s.get("resto") and s["nombre"] == nombre), None)
+        if sec is None:
+            return
+        self.begin_edit()               # pasa a Personalizado y apunta el deshacer
+        foto = secciones.renderizar(0.0, [dict(sec)], self.bright.get())
+        if foto is None:
+            return
+        colors = self.current_colors()
+        for led in sec.get("teclas") or []:
+            colors[led] = foto[led]
+        self._redraw()
+        # se escribe directo (no con apply(): ese aplicaría el retrato de
+        # TODAS las secciones y pisaría lo demás)
+        p, params = self.profile, self.params()
+
+        def write(kb):
+            if params["mode"] == CUSTOM:
+                kb.write_colors(p, colors)
+            kb.write_lighting(p, **params)
+
+        mensaje = (f"Sección «{nombre}» cargada: solo sus {len(sec['teclas'])} teclas "
+                   f"cambiaron en P{p + 1}.")
+        if self.app.with_keyboard(write, mensaje):
+            self.app.lighting[p] = params
 
     def current_effect(self):
         return BY_NAME.get(self.mode_box.get(), EFFECTS[0])

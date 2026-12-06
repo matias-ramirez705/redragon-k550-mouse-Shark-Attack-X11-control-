@@ -109,9 +109,11 @@ class SeccionesEditor(tk.Toplevel):
         izq = ttk.Frame(cuerpo)
         izq.grid(row=0, column=0, sticky="ns", padx=(0, 10))
         ttk.Label(izq, text="Secciones").pack(anchor="w")
+        # «extended»: se eligen varias con Ctrl+clic o arrastre (para el
+        # degradado entre secciones); la elegida en primer lugar se edita
         self.lista = tk.Listbox(izq, height=12, width=30, bg="#232428", fg="#e6e6e6",
                                 selectbackground="#c62828", exportselection=False,
-                                highlightthickness=0, borderwidth=0)
+                                selectmode="extended", highlightthickness=0, borderwidth=0)
         self.lista.pack(fill="y", expand=True)
         self.lista.bind("<<ListboxSelect>>", lambda e: self._elegida_en_lista())
         botones = ttk.Frame(izq)
@@ -119,6 +121,10 @@ class SeccionesEditor(tk.Toplevel):
         ttk.Button(botones, text="Nueva", command=self._nueva).pack(side="left")
         ttk.Button(botones, text="Duplicar", command=self._duplica).pack(side="left", padx=4)
         ttk.Button(botones, text="Borrar", command=self._borra).pack(side="left")
+        botones2 = ttk.Frame(izq)
+        botones2.pack(fill="x", pady=(0, 4))
+        ttk.Button(botones2, text="Degradado entre…",
+                   command=self._degradado_entre).pack(side="left")
 
         # --- editor de la sección ----------------------------------------
         der = ttk.Frame(cuerpo)
@@ -198,14 +204,23 @@ class SeccionesEditor(tk.Toplevel):
         return self.trabajo[self._indice()]
 
     def _elegida_en_lista(self):
-        self._elige(self._indice())
+        """El usuario tocó la lista: se edita la primera de las elegidas.
 
-    def _elige(self, indice: int):
+        Si hay varias elegidas (Ctrl+clic: para el degradado entre
+        secciones) la selección se respeta tal cual: solo cambia el editor.
+        """
+        sel = self.lista.curselection()
+        if not sel:
+            return
+        self._elige(sel[0], conservar=len(sel) > 1)
+
+    def _elige(self, indice: int, conservar: bool = False):
         indice = max(0, min(indice, len(self.trabajo) - 1))
         # selection_set SUMA a la selección: hay que limpiar antes; y solo se
         # toca si no coincide, porque cambiarla dispara otra vez el aviso
-        # de la lista (reentrada)
-        if list(self.lista.curselection()) != [indice]:
+        # de la lista (reentrada). Con «conservar» no se toca: hay varias
+        # elegidas y así siguen (para el degradado entre secciones).
+        if not conservar and list(self.lista.curselection()) != [indice]:
             self.lista.selection_clear(0, "end")
             self.lista.selection_set(indice)
         self.lista.see(indice)
@@ -355,6 +370,77 @@ class SeccionesEditor(tk.Toplevel):
         del self.trabajo[i]
         self._refresca_lista()
         self._elige(max(0, i - 1))
+
+    # --- degradado entre secciones -----------------------------------------
+
+    def _seleccion(self) -> list[int]:
+        """Los índices elegidos en la lista, en orden (2 o más: para el
+        degradado)."""
+        return sorted(self.lista.curselection())
+
+    def _degradado_entre(self):
+        """Diálogo del degradado: dos colores y las secciones elegidas."""
+        indices = self._seleccion()
+        if len(indices) < 2:
+            self.pista.configure(text="Elige dos o más secciones (Ctrl+clic o arrastre) "
+                                       "y luego «Degradado entre…».")
+            return
+        elegidas = [self.trabajo[i] for i in indices]
+        win = tk.Toplevel(self)
+        win.title("Degradado entre secciones")
+        win.configure(bg=PANEL)
+        win.resizable(False, False)
+        win.transient(self.winfo_toplevel())
+        cuerpo = ttk.Frame(win, padding=(14, 10))
+        cuerpo.pack(fill="both", expand=True)
+        nombres = " → ".join(("Resto" if s.get("resto") else s["nombre"])
+                             for s in elegidas)
+        ttk.Label(cuerpo, text=nombres, wraplength=320, justify="left",
+                  foreground=MUTED).grid(row=0, column=0, columnspan=2, sticky="w")
+        colores = [tuple(elegidas[0]["color"]), tuple(elegidas[-1]["color"])]
+
+        def elegir(i, titulo):
+            rgb, _ = colorchooser.askcolor(colores[i], parent=win, title=titulo)
+            if rgb:
+                colores[i] = tuple(int(v) for v in rgb)
+                muestra[i].configure(bg=hex_color(colores[i]))
+
+        muestra = []
+        for i, etiqueta in ((0, "De"), (1, "a")):
+            ttk.Label(cuerpo, text=etiqueta).grid(row=1, column=i * 2, sticky="w",
+                                                 padx=(0, 4), pady=(6, 0))
+            m = tk.Button(cuerpo, width=4, relief="flat", cursor="hand2",
+                          bg=hex_color(colores[i]),
+                          command=lambda i=i: elegir(i, "Color del degradado"))
+            m.grid(row=1, column=i * 2 + 1, sticky="w", pady=(6, 0))
+            muestra.append(m)
+
+        def aceptar():
+            self._aplicar_degradado(indices, colores[0], colores[1])
+            win.destroy()
+
+        fila = ttk.Frame(cuerpo)
+        fila.grid(row=2, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        ttk.Button(fila, text="Degradar", style="Accent.TButton", command=aceptar).pack(
+            side="left")
+        ttk.Button(fila, text="Cancelar", command=win.destroy).pack(side="left", padx=6)
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.grab_set()
+
+    def _aplicar_degradado(self, indices, color_a, color_b):
+        """Repinta con el degradado las secciones de esos índices (en orden)."""
+        elegidas = [self.trabajo[i] for i in indices]
+        nuevas = secciones.degradado_entre(elegidas, color_a, color_b)
+        if nuevas is None:
+            return
+        for i, nueva in zip(indices, nuevas):
+            self.trabajo[i] = nueva
+        self._refresca_lista()
+        self.lista.selection_clear(0, "end")      # que queden elegidas las del degradado
+        for i in indices:
+            self.lista.selection_set(i)
+        self.pista.configure(text=f"Degradado en {len(indices)} secciones: «Guardar» o "
+                                   "«Guardar y aplicar al teclado».")
 
     # --- guardar --------------------------------------------------------------
 

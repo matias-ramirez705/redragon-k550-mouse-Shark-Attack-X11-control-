@@ -107,8 +107,11 @@ def sanitizar_perfil(rule: dict) -> dict:
         destino = None if destino is None else max(0, min(2, int(destino)))
     except (TypeError, ValueError):
         destino = None
+    # un perfil desactivado existe igual, pero su programa ya no lo aplica
+    activo = rule.get("activo", True)
     return {"luces": luces, "colores": colores, "secciones": sec_limp, "g": g,
-            "diseno": diseno, "programa": programa, "destino": destino}
+            "diseno": diseno, "programa": programa, "destino": destino,
+            "activo": bool(activo)}
 
 
 class MotorProgramas:
@@ -128,14 +131,26 @@ class MotorProgramas:
     # --- configuración ------------------------------------------------------
 
     def mapa(self, perfiles_con_programa: dict[str, dict]):
-        """{exe: {"perfil": nombre, "destino": 0..2}}: los programas a vigilar."""
+        """{exe: {"perfil": nombre, "destino": 0..2}}: los programas a vigilar.
+
+        Devuelve una instrucción «restaurar» si el programa que estaba al
+        mando deja de vigilarse (su perfil se desactivó o se le quitó el
+        programa): hay que devolver el teclado a lo que había antes.
+        """
         self._mapa = {str(exe).lower(): {"perfil": datos.get("perfil"),
                                          "destino": int(datos.get("destino", 0))}
                       for exe, datos in (perfiles_con_programa or {}).items()}
         # los que ya no se vigilan salen de la cola
         self.cola = [exe for exe in self.cola if exe in self._mapa]
         if self.dueno is not None and self.dueno not in self._mapa:
-            self.reset()
+            # como si el programa se hubiera cerrado: restaurar y seguir limpio
+            dueno, previo, foto = self.dueno, self.previo, self._foto
+            self.dueno, self.previo, self._foto = None, None, None
+            self.cola = []
+            if previo is not None:
+                return {"hacer": "restaurar", "perfil": previo, "foto": foto,
+                        "exe": dueno}
+        return None
 
     def vigilar(self) -> set[str]:
         return set(self._mapa)
