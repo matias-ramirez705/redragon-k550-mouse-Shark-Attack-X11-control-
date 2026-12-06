@@ -18,3 +18,7 @@ dentro de su propia carpeta, sin tocar el resto del PC) y necesita Windows
 todo sigue funcionando. Los datos del teclado viven en
 `%APPDATA%\yama-control` y los del mouse en `x11-control` dentro de tu
 carpeta de usuario: borrar una carpeta no borra lo que guardaste con ella.
+
+Basado en el proyecto original del teclado:
+<https://github.com/aldoboomer/redragon-yama-control> (el control del
+Yama y buena parte de los módulos del mouse salen de ahí).

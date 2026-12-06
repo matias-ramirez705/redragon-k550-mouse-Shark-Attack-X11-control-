@@ -181,12 +181,28 @@ class App(ttk.Frame):
         self.status.set(f"Leído del teclado. Perfil activo: P{active + 1}.")
 
     def _separar_macros_de_accion(self):
-        """Saca de la lista las macros de disparo (se regeneran solas) y
-        recoloca los índices que apuntaban a ellas."""
-        nombres = {acciones.nombre_macro(a): a["id"] for a in self.acciones.items}
-        autos = [i for i, m in enumerate(self.macros) if m.name in nombres]
-        if not autos:
-            return
+        """Saca de la lista las macros de disparo (se regeneran solas al
+        guardar) y recoloca los índices que apuntaban a ellas.
+
+        Las macros de disparo se escriben SIEMPRE al final de la lista, así
+        que se reconocen recorriendo desde el final hacia arriba y parando
+        en la primera que no sea de una acción. Una macro vale como de
+        disparo si su nombre es el de una acción, si sus teclas coinciden
+        con las de una (aunque se haya renombrado) o si empieza por
+        «Abrir: » o «Bucle: » (una acción ya borrada que dejó su macro
+        huérfana). Así una macro propia con nombre parecido en medio de la
+        lista nunca se toca.
+        """
+        nombres = {acciones.nombre_macro(a) for a in self.acciones.items}
+        firmas = {self._firma_disparo(a) for a in self.acciones.items}
+        autos = []
+        for i in range(len(self.macros) - 1, -1, -1):
+            m = self.macros[i]
+            if (m.name in nombres or self._firma_de_macro(m) in firmas
+                    or m.name.startswith(("Abrir: ", "Bucle: "))):
+                autos.append(i)
+            else:
+                break
         conjunto = set(autos)
         mapa = {}
         nuevas = []
@@ -207,6 +223,16 @@ class App(ttk.Frame):
         for perfil, teclas in self.acciones.asignaciones.items():
             for n, iden in teclas.items():
                 self.assign[int(perfil)][int(n)] = "accion:" + iden
+
+    @staticmethod
+    def _firma_de_macro(m) -> tuple:
+        """Las teclas de una macro leída, sin mirar esperas ni repeticiones."""
+        return tuple((ev.is_modifier, ev.code, ev.down) for ev in m.events
+                     if ev.raw_kind == mc.TYPE_KEY)
+
+    def _firma_disparo(self, accion) -> tuple:
+        """Las teclas que tendría la macro de disparo de esa acción."""
+        return self._firma_de_macro(self.acciones.macro_de(accion))
 
     def _profile_changed(self):
         self.lighting_tab.show()
@@ -402,13 +428,20 @@ class App(ttk.Frame):
 
     def _rename_macro(self):
         i, m = self._current_macro()
-        if m is not None and self.name_var.get().strip():
-            m.name = self.name_var.get().strip()
-            self._macros_sucias = True
-            self.macro_list.delete(i)
-            self.macro_list.insert(i, m.name)
-            self.macro_list.selection_set(i)
-            self._show_assignments()
+        if m is None or not self.name_var.get().strip():
+            return
+        nuevo = self.name_var.get().strip()
+        if nuevo.startswith(("Abrir: ", "Bucle: ")):
+            self.name_var.set(m.name)
+            self.status.set("Los nombres «Abrir: …» y «Bucle: …» están reservados "
+                            "para las acciones del software: usa otro.")
+            return
+        m.name = nuevo
+        self._macros_sucias = True
+        self.macro_list.delete(i)
+        self.macro_list.insert(i, m.name)
+        self.macro_list.selection_set(i)
+        self._show_assignments()
 
     def _set_repeat(self):
         _, m = self._current_macro()
@@ -698,6 +731,12 @@ class App(ttk.Frame):
 
         Las acciones del software mandan sobre lo que diga el perfil: si una
         tecla G tiene una acción en este perfil, va su macro de disparo.
+
+        ``g_del_perfil`` trae las elecciones por tecla ({G: macro}); las
+        claves pueden llegar como número (el editor, ``self.assign``) o como
+        texto (los perfiles guardados): se miran de las dos formas, porque
+        mirar solo una hacia que «Guardar macros» dejara todas las G en su
+        valor de fábrica.
         """
         usadas = self.acciones.usadas()
         auto_indices = {a["id"]: len(self.macros) + i
@@ -709,7 +748,7 @@ class App(ttk.Frame):
             if accion is not None and accion["id"] in auto_indices:
                 entries[idx] = layout.g_macro_entry(auto_indices[accion["id"]])
                 continue
-            want = g_del_perfil.get(str(n))
+            want = g_del_perfil.get(n, g_del_perfil.get(str(n)))
             if not isinstance(want, int) or not 0 <= want <= 255:
                 want = None
             entries[idx] = (layout.g_macro_entry(want) if want is not None
@@ -1693,9 +1732,7 @@ class App(ttk.Frame):
         llegan solos. Devuelve el perfil usado o None si no se pudo hablar
         con el teclado.
         """
-        from . import secciones as secs_mod
         data = disenos.resolver(data)
-        secs = secs_mod.sanitize(data.get("secciones"))
 
         def write(kb):
             p = kb.read_active_profile() if profile is None else profile
@@ -1715,12 +1752,7 @@ class App(ttk.Frame):
                     or tuple(current.get("color", ())) != tuple(light["color"]):
                 kb.write_lighting(p, **light)
             if light["mode"] == CUSTOM:
-                if secs is not None:
-                    # las secciones mandan: el teclado recibe su foto estática
-                    colores = secs_mod.snapshot(secs)
-                    if colores is not None and kb.read_colors(p) != colores:
-                        kb.write_colors(p, colores)
-                elif data["colores"] and len(data["colores"]) == device.LED_COUNT:
+                if data["colores"] and len(data["colores"]) == device.LED_COUNT:
                     colores = [tuple(c) for c in data["colores"]]
                     if kb.read_colors(p) != colores:
                         kb.write_colors(p, colores)
@@ -1744,11 +1776,7 @@ class App(ttk.Frame):
         from . import secciones as secs_mod
         self.lighting[p] = {**data["luces"], "color": tuple(data["luces"]["color"])}
         self.secciones[p] = secs_mod.sanitize(data.get("secciones"))
-        if self.secciones[p] is not None:
-            snap = secs_mod.snapshot(self.secciones[p])
-            if snap is not None:
-                self.colors[p] = snap
-        elif data["luces"]["mode"] == CUSTOM and data["colores"]:
+        if data["luces"]["mode"] == CUSTOM and data["colores"]:
             self.colors[p] = [tuple(c) for c in data["colores"]]
         self.assign[p] = {n: data["g"][str(n)] for n in range(1, 13)}
         self._aplicar_acciones_a_assign(p)

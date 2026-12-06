@@ -403,10 +403,6 @@ class ProfileEditor(ttk.Frame):
                          if colores and len(colores) == device.LED_COUNT
                          else [(0, 0, 0)] * device.LED_COUNT)
         self._secciones = secs.sanitize(data.get("secciones"))
-        if self._secciones is not None and eff.code == CUSTOM:
-            snap = secs.snapshot(self._secciones)
-            if snap is not None:
-                self._colores = snap
         self._diseno = (data.get("diseno") or None) if isinstance(data, dict) else None
         self._g = {n: (data.get("g") or {}).get(str(n)) for n in range(1, 13)}
         self._show_g()
@@ -430,10 +426,6 @@ class ProfileEditor(ttk.Frame):
             secciones_val = [dict(s) for s in self._secciones]
         colores = None
         if eff.code == CUSTOM:
-            if secciones_val is not None:
-                snap = secs.snapshot(secciones_val)
-                if snap is not None:
-                    self._colores = snap
             colores = [list(c) for c in self._colores]
         return {"luces": luces, "colores": colores, "secciones": secciones_val,
                 "diseno": self._diseno,
@@ -556,14 +548,21 @@ class ProfileEditor(ttk.Frame):
                                        self._colores, guardar)
 
     def _open_sections(self):
-        """Secciones de teclas de este perfil (un efecto por sección)."""
+        """Secciones de teclas de este perfil (solo grupos, sin color)."""
         from .secciones_ui import SeccionesEditor   # solo al abrirlo
 
         def guardar(nuevas):
             self._secciones = secs.sanitize(nuevas)
-            snap = secs.snapshot(self._secciones) if self._secciones else None
-            if snap is not None:
-                self._colores = snap
+            self._dirty = True
+            self._desvincular_diseno()
+            self._redraw()
+            if self._on_change is not None:
+                self._on_change(True)
+
+        def pintar(colores):
+            self._colores = list(self._colores)
+            for led, color in colores.items():
+                self._colores[led] = color
             self._dirty = True
             self._desvincular_diseno()
             self._redraw()
@@ -575,7 +574,7 @@ class ProfileEditor(ttk.Frame):
             self._code = CUSTOM
             self._changed()
         SeccionesEditor(self, self._secciones, on_save=guardar, on_apply=None,
-                        brillo=self.bright.get(),
+                        colores_perfil=lambda: self._colores, on_pintar=pintar,
                         titulo="Secciones de teclas del perfil")
 
     def _pick_effect_color(self):
@@ -596,15 +595,6 @@ class ProfileEditor(ttk.Frame):
     def _frame_colors(self, animado: bool):
         eff = self.current_effect()
         if eff.code == CUSTOM:
-            if self._secciones:
-                if animado:
-                    animadas = secs.renderizar(time.monotonic() - self.t0,
-                                                self._secciones, self.bright.get())
-                    if animadas is not None:
-                        return [animadas[k[5][0]] for k in layout.KEYS]
-                snap = secs.snapshot(self._secciones, self.bright.get())
-                if snap is not None:
-                    return [snap[k[5][0]] for k in layout.KEYS]
             return [self._colores[k[5][0]] for k in layout.KEYS]
         if not animado:
             base = self.effect_color if eff.color else (90, 90, 90)
@@ -620,6 +610,6 @@ class ProfileEditor(ttk.Frame):
 
     def _tick(self):
         if self.winfo_ismapped() and self.animate.get() \
-                and (self.current_effect().code != CUSTOM or self._secciones):
+                and self.current_effect().code != CUSTOM:
             self.kb.show_keys(self._frame_colors(True))
         self.after(FRAME_MS, self._tick)

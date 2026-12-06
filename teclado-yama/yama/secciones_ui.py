@@ -1,10 +1,10 @@
-"""Editor de secciones: teclas → secciones → su color cada una (como iCUE).
+"""Editor de secciones: teclas → grupos con nombre (sin color propio).
 
 Un diálogo con el teclado dibujado: clic o arrastre sobre las teclas las
-meten (o sacan) de la sección elegida, y a cada sección se le pone su luz:
-un color fijo, un degradado entre dos colores o negra (apagada). Lo que se
-ve en la vista previa es exactamente lo que queda escrito en el teclado
-(modo Personalizado, un color por tecla).
+meten (o sacan) de la sección elegida. La sección es solo un grupo de
+teclas: el color no se define aquí, se lo das en la pestaña de
+Iluminación, con el color del pincel y las opciones de pintar. Lo que se
+ve en la vista previa son los colores que tiene ahora el perfil.
 """
 from __future__ import annotations
 
@@ -13,13 +13,14 @@ from tkinter import colorchooser, messagebox, ttk
 
 from . import layout, secciones
 from .lighting import KeyboardView
-from .theme import FIELD, MUTED, PANEL, hex_color, text_color
+from .theme import MUTED, PANEL, hex_color
 
 UNIT = 30                 # teclado del diálogo (más chico que el principal)
 
 
 class SectionPicker(KeyboardView):
-    """El teclado dibujado: muestra las secciones y deja elegirlas con clic.
+    """El teclado dibujado: muestra los colores del perfil y deja elegir
+    teclas para la sección con clic.
 
     Clic (o arrastre) sobre una tecla la mete en la sección elegida o la
     saca, según tuviera ya esa tecla al empezar el arrastre. Una tecla de
@@ -54,7 +55,7 @@ class SectionPicker(KeyboardView):
         self._modo = None
 
     def repinta(self, colores, leds_marca):
-        """Muestra la luz y marca las teclas de la sección elegida."""
+        """Muestra la luz del perfil y marca las teclas de la sección elegida."""
         self.show_keys(colores)
         for (rect, _, leds, _) in self.items:
             if leds and leds[0] in leds_marca:
@@ -70,7 +71,9 @@ class SeccionesEditor(tk.Toplevel):
     """El diálogo completo: lista de secciones, editor y teclado elegidor."""
 
     def __init__(self, parent, secciones_actuales, on_save, on_apply=None,
-                 brillo=secciones.BRILLO_MAX, titulo="Secciones de teclas"):
+                 colores_perfil=None, on_pintar=None,
+                 color_a=(255, 0, 0), color_b=(0, 80, 255),
+                 titulo="Secciones de teclas"):
         super().__init__(parent)
         self.title(titulo)
         self.configure(bg=PANEL)
@@ -78,28 +81,32 @@ class SeccionesEditor(tk.Toplevel):
         self.transient(parent.winfo_toplevel())
         self.on_save = on_save
         self.on_apply = on_apply
-        self.brillo = brillo
+        self.on_pintar = on_pintar                 # pintar desde el degradado
+        self.colores_perfil = colores_perfil       # () → 144 colores del perfil
+        self.color_a = tuple(color_a)
+        self.color_b = tuple(color_b)
 
         # copia de trabajo con la sección «Resto» asegurada al final
         self.trabajo = secciones.con_resto(
             [dict(s) for s in (secciones_actuales or [])])
         if len(self.trabajo) <= 1:                # primera vez: empezar ordenado
             self.trabajo = [
-                dict(nombre="Sección 1", efecto="fijo", color=(255, 0, 0),
-                     color2=secciones.COLOR2_DEFECTO, teclas=[], resto=False),
+                dict(nombre="Sección 1", teclas=[], resto=False),
             ]
             self.trabajo = secciones.con_resto(self.trabajo)
 
         self._construye()
-        self._elige(0)
+        self._refresca_lista()     # llena la lista y elige la primera:
+        # si se abre sin más, la lista quedaba vacía hasta tocar algo
 
     # --- construcción -------------------------------------------------------
 
     def _construye(self):
         ttk.Label(self, padding=(10, 8, 10, 0), text=(
-            "Elige teclas con clic o arrastre y ponle su luz a cada sección: "
-            "un color, o un degradado entre dos. El teclado recibe "
-            "exactamente esta luz."), wraplength=860, justify="left",
+            "Elige teclas con clic o arrastre: la sección es solo un grupo "
+            "(no lleva color). El color se lo das luego en la pestaña de "
+            "Iluminación: «Cargar» pinta la sección con el color del pincel."),
+            wraplength=860, justify="left",
             foreground=MUTED).pack(anchor="w")
 
         cuerpo = ttk.Frame(self, padding=(10, 6))
@@ -130,7 +137,6 @@ class SeccionesEditor(tk.Toplevel):
         der = ttk.Frame(cuerpo)
         der.grid(row=0, column=1, sticky="n")
         self.nombre_var = tk.StringVar()
-        self.degradado = tk.BooleanVar()
 
         fila = ttk.Frame(der)
         fila.pack(anchor="w", pady=2)
@@ -139,23 +145,6 @@ class SeccionesEditor(tk.Toplevel):
         self.nombre_entry.pack(side="left", padx=6)
         self.nombre_entry.bind("<KeyRelease>", lambda e: self._cambia())
 
-        fila = ttk.Frame(der)
-        fila.pack(anchor="w", pady=2)
-        ttk.Label(fila, text="Color").pack(side="left")
-        self.swatch = tk.Button(fila, width=4, relief="flat", cursor="hand2",
-                                command=lambda: self._elige_color("color"))
-        self.swatch.pack(side="left", padx=6)
-        self.degradado_btn = ttk.Checkbutton(fila, text="Degradado a",
-                                             variable=self.degradado,
-                                             command=self._cambia)
-        self.degradado_btn.pack(side="left", padx=(10, 0))
-        self.swatch2 = tk.Button(fila, width=4, relief="flat", cursor="hand2",
-                                 command=lambda: self._elige_color("color2"))
-        self.swatch2.pack(side="left", padx=6)
-
-        self.pista = ttk.Label(der, text="", foreground=MUTED, wraplength=250,
-                               justify="left")
-        self.pista.pack(anchor="w", pady=(4, 0))
         self.nota_resto = ttk.Label(der, foreground=MUTED, wraplength=250,
                                     justify="left", text=(
             "El «Resto del teclado» cubre las teclas que no estén en ninguna "
@@ -226,16 +215,11 @@ class SeccionesEditor(tk.Toplevel):
         self.lista.see(indice)
         sec = self.trabajo[indice]
         self.nombre_var.set(sec["nombre"])
-        self.degradado.set(sec["efecto"] == "degradado")
         self._refresca_controles()
         self._repinta()
 
     def _refresca_controles(self):
         sec = self._seccion()
-        degrad = sec["efecto"] == "degradado"
-        self.swatch.configure(bg=hex_color(sec["color"]))
-        self.swatch2.configure(bg=hex_color(sec["color2"]) if degrad else FIELD,
-                               state="normal" if degrad else "disabled")
         self.nombre_entry.state(["!disabled"] if not sec["resto"] else ["disabled"])
         self.nota_resto.configure(foreground=MUTED if sec["resto"] else PANEL)
         teclas = sec.get("teclas") or []
@@ -245,22 +229,13 @@ class SeccionesEditor(tk.Toplevel):
             self.contador.configure(text=f"{len(teclas)} teclas")
 
     def _cambia(self):
-        """Recoge los controles en la sección elegida y refresca todo."""
+        """Recoge el nombre de la sección elegida y refresca todo."""
         sec = self._seccion()
         if not sec["resto"]:
             sec["nombre"] = self.nombre_var.get().strip() or "Sección"
-        sec["efecto"] = "degradado" if self.degradado.get() else "fijo"
         self._refresca_lista()
         self._refresca_controles()
         self._repinta()
-
-    def _elige_color(self, cual):
-        sec = self._seccion()
-        rgb, _ = colorchooser.askcolor(sec[cual], parent=self)
-        if rgb:
-            sec[cual] = tuple(int(v) for v in rgb)
-            self._refresca_controles()
-            self._repinta()
 
     def _refresca_lista(self):
         actual = self._indice()      # recordarla: borrar la lista la pierde
@@ -276,8 +251,7 @@ class SeccionesEditor(tk.Toplevel):
         self.lista.delete(0, "end")
         for sec in self.trabajo:
             nombre = "Resto del teclado" if sec.get("resto") else sec["nombre"]
-            extra = " — degradado" if sec.get("efecto") == "degradado" else ""
-            self.lista.insert("end", f"{nombre}{extra} ({len(sec.get('teclas') or [])})")
+            self.lista.insert("end", f"{nombre} ({len(sec.get('teclas') or [])})")
         self._elige(max(0, min(actual, len(self.trabajo) - 1)))
 
     # --- teclas de la sección --------------------------------------------------
@@ -286,8 +260,8 @@ class SeccionesEditor(tk.Toplevel):
         """Clic en una tecla: decide si el arrastre agrega o quita."""
         sec = self._seccion()
         if sec["resto"]:
-            self.pista.configure(text="El «Resto del teclado» se calcula solo: "
-                                       "elige teclas en otra sección.")
+            self.contador.configure(text="El «Resto del teclado» se calcula solo: "
+                                         "elige teclas en otra sección.")
             return "nada"
         if led in sec["teclas"]:
             self.alterna(led, "remove")
@@ -339,9 +313,7 @@ class SeccionesEditor(tk.Toplevel):
 
     def _nueva(self):
         base = len(self.trabajo)
-        self.trabajo.insert(0, dict(nombre=f"Sección {base}", efecto="fijo",
-                                    color=secciones.COLOR_DEFECTO,
-                                    color2=secciones.COLOR2_DEFECTO,
+        self.trabajo.insert(0, dict(nombre=f"Sección {base}",
                                     teclas=[], resto=False))
         self._refresca_lista()
         self._elige(0)
@@ -379,11 +351,16 @@ class SeccionesEditor(tk.Toplevel):
         return sorted(self.lista.curselection())
 
     def _degradado_entre(self):
-        """Diálogo del degradado: dos colores y las secciones elegidas."""
+        """Diálogo del degradado: dos colores y las secciones elegidas.
+
+        No cambia los grupos: pinta las teclas de las secciones elegidas
+        con el degradado (primera con el primer color, última con el
+        segundo) y lo escribe en el teclado tal cual «Cargar».
+        """
         indices = self._seleccion()
         if len(indices) < 2:
-            self.pista.configure(text="Elige dos o más secciones (Ctrl+clic o arrastre) "
-                                       "y luego «Degradado entre…».")
+            self.contador.configure(
+                text="Elige dos o más secciones (Ctrl+clic o arrastre)")
             return
         elegidas = [self.trabajo[i] for i in indices]
         win = tk.Toplevel(self)
@@ -397,7 +374,7 @@ class SeccionesEditor(tk.Toplevel):
                              for s in elegidas)
         ttk.Label(cuerpo, text=nombres, wraplength=320, justify="left",
                   foreground=MUTED).grid(row=0, column=0, columnspan=2, sticky="w")
-        colores = [tuple(elegidas[0]["color"]), tuple(elegidas[-1]["color"])]
+        colores = [tuple(self.color_a), tuple(self.color_b)]
 
         def elegir(i, titulo):
             rgb, _ = colorchooser.askcolor(colores[i], parent=win, title=titulo)
@@ -428,19 +405,19 @@ class SeccionesEditor(tk.Toplevel):
         win.grab_set()
 
     def _aplicar_degradado(self, indices, color_a, color_b):
-        """Repinta con el degradado las secciones de esos índices (en orden)."""
+        """Pinta las teclas de esas secciones con el degradado (en orden)."""
         elegidas = [self.trabajo[i] for i in indices]
-        nuevas = secciones.degradado_entre(elegidas, color_a, color_b)
-        if nuevas is None:
+        colores = secciones.degradado_entre(elegidas, color_a, color_b)
+        if colores is None:
             return
-        for i, nueva in zip(indices, nuevas):
-            self.trabajo[i] = nueva
-        self._refresca_lista()
+        self.color_a, self.color_b = tuple(color_a), tuple(color_b)
+        if self.on_pintar is not None:
+            self.on_pintar(colores)          # pinta, escribe y deshacer listo
+        self._repinta()
         self.lista.selection_clear(0, "end")      # que queden elegidas las del degradado
         for i in indices:
             self.lista.selection_set(i)
-        self.pista.configure(text=f"Degradado en {len(indices)} secciones: «Guardar» o "
-                                   "«Guardar y aplicar al teclado».")
+        self.contador.configure(text=f"Degradado pintado en {len(indices)} secciones.")
 
     # --- guardar --------------------------------------------------------------
 
@@ -474,7 +451,9 @@ class SeccionesEditor(tk.Toplevel):
     # --- vista previa -----------------------------------------------------------
 
     def _repinta(self):
-        colores = secciones.renderizar(0.0, self.trabajo, self.brillo) \
-            or [(20, 20, 20)] * 144
+        if self.colores_perfil is not None:
+            colores = self.colores_perfil() or [(20, 20, 20)] * secciones.LED_COUNT
+        else:
+            colores = [(20, 20, 20)] * secciones.LED_COUNT
         por_tecla = [colores[k[5][0]] for k in layout.KEYS]
         self.picker.repinta(por_tecla, set(self._seccion().get("teclas") or []))

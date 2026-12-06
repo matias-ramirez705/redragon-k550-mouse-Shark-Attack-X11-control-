@@ -405,9 +405,10 @@ class LightingTab(ttk.Frame):
         self.section_lbl = ttk.Label(marco, text="ninguna", foreground=MUTED)
         self.section_lbl.pack(anchor="w", pady=(3, 0))
         ttk.Label(marco, foreground=MUTED, wraplength=430, justify="left", text=(
-            "Una sección es un grupo de teclas con su color (o degradado). El "
-            "desplegable lista las del perfil: «Cargar» aplica al teclado la que "
-            "elijas (sola, sin tocar las demás) y «Borrar» la quita.")).pack(
+            "Una sección es un grupo de teclas, sin color propio: elige el color "
+            "arriba (paleta, guardados, recientes) y «Cargar» pinta sus teclas "
+            "con ese color. «Borrar» la quita. Con el editor (Crear/Editar) se "
+            "puede además degradar entre varias.")).pack(
             anchor="w", pady=(2, 0))
 
     # --- ventana que cambia de tamaño ---------------------------------------
@@ -442,15 +443,12 @@ class LightingTab(ttk.Frame):
         return getattr(self.app, "secciones", [None] * device.PROFILES)[self.profile]
 
     def _set_sections(self, nuevas):
-        """Guarda las secciones del perfil y deja los colores como su foto."""
+        """Guarda las secciones del perfil (los grupos; el color no cambia)."""
         p = self.profile
         limpias = secciones.sanitize(nuevas)
         if limpias and not any(not s.get("resto") for s in limpias):
             limpias = None            # sin secciones propias no hay secciones
         self.app.secciones[p] = limpias
-        snap = secciones.snapshot(self.app.secciones[p]) if self.app.secciones[p] else None
-        if snap is not None:
-            self.app.colors[p] = snap
         self._refresh_section_label()
         self._refresca_secciones_box()
         self._redraw()
@@ -483,29 +481,25 @@ class LightingTab(ttk.Frame):
         self.app.status.set(f"Sección «{nombre}» borrada. Falta «Aplicar al teclado».")
 
     def _cargar_seccion(self):
-        """Aplica al teclado la sección elegida en el desplegable (sola).
+        """Pinta la sección elegida en el desplegable con el color del pincel.
 
-        Repinta SOLO sus teclas con su color (o su degradado) y escribe el
-        resultado: las demás teclas quedan como estaban, aunque pertenezcan
-        a otras secciones. Así se pueden ir probando las secciones guardadas
-        una por una, sin abrirlas en el editor.
+        La sección es solo un grupo: el color lo pone el pincel (paleta,
+        guardados, recientes… de arriba). Pinta SOLO sus teclas y escribe
+        el resultado: las demás quedan como estaban.
         """
         nombre = self.section_box.get()
         secs = self.current_sections()
         if not secs or nombre == SIN_SECCIONES:
             return
         sec = next((s for s in secs if not s.get("resto") and s["nombre"] == nombre), None)
-        if sec is None:
+        if sec is None or not (sec.get("teclas") or []):
             return
         self.begin_edit()               # pasa a Personalizado y apunta el deshacer
-        foto = secciones.renderizar(0.0, [dict(sec)], self.bright.get())
-        if foto is None:
-            return
         colors = self.current_colors()
-        for led in sec.get("teclas") or []:
-            colors[led] = foto[led]
+        for led in sec["teclas"]:
+            colors[led] = self.brush
         self._redraw()
-        # se escribe directo (no con apply(): ese aplicaría el retrato de
+        # se escribe directo (no con apply(): ese escribiría el retrato de
         # TODAS las secciones y pisaría lo demás)
         p, params = self.profile, self.params()
 
@@ -514,8 +508,8 @@ class LightingTab(ttk.Frame):
                 kb.write_colors(p, colors)
             kb.write_lighting(p, **params)
 
-        mensaje = (f"Sección «{nombre}» cargada: solo sus {len(sec['teclas'])} teclas "
-                   f"cambiaron en P{p + 1}.")
+        mensaje = (f"Sección «{nombre}» cargada: sus {len(sec['teclas'])} teclas "
+                   f"quedaron con el color del pincel en P{p + 1}.")
         if self.app.with_keyboard(write, mensaje):
             self.app.lighting[p] = params
 
@@ -540,13 +534,13 @@ class LightingTab(ttk.Frame):
     # --- secciones de teclas ---------------------------------------------------
 
     def _open_sections(self):
-        """Editor de secciones (un color o degradado por grupo de teclas)."""
+        """Editor de secciones: grupos de teclas (el color va aparte)."""
         from .secciones_ui import SeccionesEditor   # solo al abrirlo
-        if self.current_effect().code != CUSTOM:      # las secciones pintan
+        if self.current_effect().code != CUSTOM:      # el degradado pinta
             self.mode_box.set(BY_CODE[CUSTOM].name)
             self._update_controls()
             self.app.status.set("Cambié el efecto a Personalizado: las secciones "
-                                "colorean tecla por tecla.")
+                                "pintan tecla por tecla.")
 
         def guardar(nuevas):
             self._set_sections(nuevas)
@@ -556,7 +550,28 @@ class LightingTab(ttk.Frame):
             self.apply()
 
         SeccionesEditor(self, self.current_sections(), on_save=guardar,
-                        on_apply=aplicar, brillo=self.bright.get())
+                        on_apply=aplicar, colores_perfil=self.current_colors,
+                        on_pintar=self._pintar_secciones,
+                        color_a=self.brush, color_b=self.color_b)
+
+    def _pintar_secciones(self, colores: dict):
+        """Pinta teclas sueltas (el degradado del editor) y las escribe."""
+        if not colores:
+            return
+        self.begin_edit()
+        actual = self.current_colors()
+        for led, color in colores.items():
+            actual[led] = color
+        self._redraw()
+        p, params = self.profile, self.params()
+
+        def write(kb):
+            if params["mode"] == CUSTOM:
+                kb.write_colors(p, actual)
+            kb.write_lighting(p, **params)
+
+        if self.app.with_keyboard(write, f"Degradado pintado en {len(colores)} teclas (P{p + 1})."):
+            self.app.lighting[p] = params
 
     # --- selección de teclas (clic derecho) y «Brillo tecla» -------------------
 
@@ -817,11 +832,7 @@ class LightingTab(ttk.Frame):
         self.begin_edit()
         data = disenos.to_editor(dis)
         self.app.secciones[self.profile] = data["secciones"]
-        if data["secciones"]:
-            snap = secciones.snapshot(data["secciones"])
-            if snap is not None:
-                self.app.colors[self.profile] = snap
-        elif data["colores"] or dis.get("colors"):
+        if data["colores"] or dis.get("colors"):
             colores = data["colores"] or [tuple(c) for c in dis["colors"]]
             self.app.colors[self.profile] = colores
         eff = dict(data["luces"])
@@ -848,10 +859,6 @@ class LightingTab(ttk.Frame):
             return
         params, colors = self.params(), list(self.current_colors())
         secs = [dict(s) for s in (self.current_sections() or [])] or None
-        if secs is not None:
-            snap = secciones.snapshot(secs)
-            if snap is not None:
-                colors = snap
 
         def write(kb):
             if params["mode"] == CUSTOM:
@@ -866,22 +873,13 @@ class LightingTab(ttk.Frame):
     def apply(self):
         p, params = self.profile, self.params()
         colors = self.current_colors()
-        hay_secciones = params["mode"] == CUSTOM and self.current_sections()
-        if hay_secciones:
-            # las secciones mandan: el teclado recibe su foto
-            snap = secciones.snapshot(self.current_sections())
-            if snap is not None:
-                colors = snap
-                self.app.colors[p] = snap
 
         def write(kb):
             if params["mode"] == CUSTOM:
                 kb.write_colors(p, colors)
             kb.write_lighting(p, **params)
 
-        mensaje = f"Secciones aplicadas en P{p + 1}: el teclado quedó con la luz de cada una." \
-            if hay_secciones else f"Iluminación aplicada en P{p + 1}."
-        if self.app.with_keyboard(write, mensaje):
+        if self.app.with_keyboard(write, f"Iluminación aplicada en P{p + 1}."):
             self.app.lighting[p] = params
 
     # --- dibujo ------------------------------------------------------------------
@@ -891,10 +889,6 @@ class LightingTab(ttk.Frame):
         if eff.code == CUSTOM or not animated:
             if eff.code == CUSTOM:
                 leds = self.current_colors()
-                if self.current_sections() and not animated:
-                    snap = secciones.snapshot(self.current_sections(), self.bright.get())
-                    if snap is not None:
-                        leds = snap
                 return [leds[k[5][0]] for k in layout.KEYS]
             base = self.effect_color if eff.color else (90, 90, 90)
             return [base] * len(layout.KEYS)

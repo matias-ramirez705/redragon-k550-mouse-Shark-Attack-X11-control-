@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.venv/
+error.log
+respaldo-inicial.json
