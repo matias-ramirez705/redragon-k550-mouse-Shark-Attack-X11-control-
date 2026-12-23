@@ -265,6 +265,31 @@ class AccionTexto(Temporal):
         self.assertNotIn(item["texto"], f"{len(item['texto'])} caracteres si "
                                         f"{item['programa']} está corriendo")
 
+    def test_los_escapes_del_texto_se_convierten(self):
+        """«\\n» y «\\t» escritos en el diálogo pasan a Enter y Tab de verdad."""
+        self.assertEqual(acciones.convertir_escapes("usuario\\nclave"), "usuario\nclave")
+        self.assertEqual(acciones.convertir_escapes("usuario\\tclave"), "usuario\tclave")
+        self.assertEqual(acciones.convertir_escapes("a\\rb"), "a\rb")
+        # las demás barras van tal cual (una contraseña puede llevarlas)
+        self.assertEqual(acciones.convertir_escapes("c:\\windows\\appdata"),
+                     "c:\\windows\\appdata")
+        self.assertEqual(acciones.convertir_escapes("a\\b"), "a\\b")
+        self.assertEqual(acciones.convertir_escapes("\\"), "\\")
+        # barra suelta al final
+        self.assertEqual(acciones.convertir_escapes("x\\"), "x\\")
+        # ojo: una barra seguida de n/t/r SÍ se consume (así se busca y el
+        # diálogo lo explica): en «c:\ruta\nueva», \r y \n pasan a los controles
+        self.assertEqual(acciones.convertir_escapes(r"c:\ruta\nueva"),
+                         "c:" + "\r" + "uta" + "\n" + "ueva")
+        # ida y vuelta con mostrar_escapes
+        for texto in ("usuario\nclave", "a\tb", "plano"):
+            self.assertEqual(acciones.convertir_escapes(
+                acciones.mostrar_escapes(texto)), texto)
+
+    def test_mostrar_escapes_para_el_campo_de_una_linea(self):
+        self.assertEqual(acciones.mostrar_escapes("usuario\nclave\t!"), "usuario\\nclave\\t!")
+        self.assertEqual(acciones.mostrar_escapes("sin saltos"), "sin saltos")
+
 
 if __name__ == "__main__":
     unittest.main()

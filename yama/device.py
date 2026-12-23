@@ -155,6 +155,14 @@ class Yama:
         }
 
     def read_active_profile(self) -> int:
+        """La marca de «activo» guardada en el teclado (byte 0x11 de cada perfil).
+
+        OJO: la marca la escribe el software (ver ``set_active_profile``) y el
+        teclado arranca con ella, pero cambiar de perfil con las teclas P del
+        teclado NO la actualiza: puede quedarse clavada en un perfil que ya
+        no es el que se usa. Sirve para saber con cuál arrancaría el teclado,
+        no para saber cuál se usa ahora mismo.
+        """
         raw = self._read(CMD_READ_CONFIG, CONFIG_STRIDE * PROFILES)
         for p in range(PROFILES):
             if raw[p * CONFIG_STRIDE + 0x11] == 1:

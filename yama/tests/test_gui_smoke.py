@@ -385,6 +385,17 @@ try:
 except ValueError as e:
     assert 'Leer del teclado' in str(e), e
 assert fake.blob == b'', fake.blob      # el teclado no se tocó
+# ni aunque haya macros nuevas hechas a ciegas: guardar sin haber leído
+# reemplazaba TODAS las macros del teclado (el otro «me las reinicia»)
+app.macros = [mc.Macro('Nueva', [mc.Event(False, 0x06, True, 20),
+                                  mc.Event(False, 0x06, False, 20)])]
+try:
+    app._escribir_macros(fake)
+    raise AssertionError('tampoco debía escribir macros nuevas sin leer')
+except ValueError:
+    pass
+assert fake.blob == b'', fake.blob      # el teclado sigue sin tocarse
+app.macros = []
 app._macros_leidas = True               # leídas (aunque sea vacías): sí se puede
 app._escribir_macros(fake)
 assert fake.blob and 'Macro' not in str(fake.blob), fake.blob
@@ -426,6 +437,7 @@ assert app.g_boxes[10].get() == 'Abrir: Steam'
 blob = mc.encode_blob(app.macros + [app.acciones.macro_de(steam),
                                      app.acciones.macro_de(click)])
 app.macros = mc.decode_blob(blob)
+app._macros_leidas = True              # (como si se hubiera pulsado «Leer»)
 app.assign[0][10] = 2                  # apuntaba a «Abrir: Steam»
 app.assign[0][5] = 3                   # apuntaba a «Bucle: Click loco»
 app._separar_macros_de_accion()
@@ -528,8 +540,8 @@ try:
 finally:
     messagebox.askyesno = _preguntar
 assert [m.name for m in app.macros] == ['Saludo', 'Prueba', 'Macro 2']
-assert app.assign[0][2] is None           # apuntaba a la borrada
-assert app.assign[0][3] == 2              # la de detrás se corre un lugar
+assert app.assign[0][2] is None           # G3 apuntaba a la borrada
+assert app.assign[0][3] == 2              # G4: la de detrás se corre un lugar
 assert app.assign[0][10] == 'accion:' + steam['id']   # la acción, intacta
 assert app.macro_list.get(0, 'end') == ('Saludo', 'Prueba', 'Macro 2')
 assert app.macro_list.curselection() == (1,)          # lista y datos a la par
@@ -541,6 +553,44 @@ assert app._current_macro() == (None, None)
 app._show_macro()                         # pintar la pestaña no revienta
 app.macros = _guardadas
 app._refresh_macro_list(select=0)
+
+# --- las macros normales de las G se escriben de verdad en el teclado ---
+# (fallos reportados: «me reinicia de fábrica las teclas macros» y «no se
+# aplica la macro en G12»: las claves de self.assign se buscaban como texto
+# y siempre salía la entrada de fábrica)
+app.macros[2].events = [mc.Event(False, 0x06, True, 20),
+                       mc.Event(False, 0x06, False, 20)]   # «Macro 2» con algo
+app.assign[0][12] = 1                     # G12 → «Prueba»
+app._macros_sucias = True
+app.save_macros()
+blob2 = mc.decode_blob(fake.blob)
+assert [m.name for m in blob2] == ['Saludo', 'Prueba', 'Macro 2',
+                                   'Abrir: Steam', 'Bucle: Click loco'], \
+    [m.name for m in blob2]
+i12 = ylayout.G_KEY_INDEX[12]
+assert fake.keymaps[0][i12 * 3:i12 * 3 + 3] == bytes((5, 1, 1)), \
+    fake.keymaps[0][i12 * 3:i12 * 3 + 3]         # G12 → macro 1 («Prueba»)
+i3 = ylayout.G_KEY_INDEX[3]
+assert fake.keymaps[0][i3 * 3:i3 * 3 + 3] == bytes((5, 1, 2)), \
+    fake.keymaps[0][i3 * 3:i3 * 3 + 3]           # G3 → macro 2 («Macro 2»)
+i4 = ylayout.G_KEY_INDEX[4]
+assert fake.keymaps[0][i4 * 3:i4 * 3 + 3] == bytes((6, 0x15, 0x15)), \
+    fake.keymaps[0][i4 * 3:i4 * 3 + 3]           # G4 sin nada: de fábrica
+
+# «Leer del teclado» ya no salta a la marca clavada del teclado (el byte
+# 0x11 no cambia al cambiar de perfil con las teclas del teclado)
+fake.blob = mc.encode_blob(app.macros + [app.acciones.macro_de(steam),
+                                         app.acciones.macro_de(click)])
+fake.activo = 2                          # la marca del teclado: P3
+app.profile.set(0)                       # el usuario edita P1
+App.load_all(app)
+assert app.profile.get() == 0            # sigue editando P1: no saltó
+assert 'marca' in app.status.get(), app.status.get()
+assert [m.name for m in app.macros] == ['Saludo', 'Prueba', 'Macro 2']
+assert app.assign[0][12] == 1            # G12 → «Prueba», vuelta del teclado
+assert app.assign[0][3] == 2             # G3 → «Macro 2», vuelta del teclado
+assert app.assign[0][10] == 'accion:' + steam['id']
+assert app.assign[0][5] == 'accion:' + click['id']
 
 # --- teclas base: 1, 2 o 3 (una vacía no se usa) ---
 app._dialogo_base()
@@ -584,12 +634,18 @@ assert app.perfiles.get(creado)['luces']['brightness'] == 1
 assert not app.profile_editor.is_dirty()
 
 # el programa arranca: su perfil se carga en P3 y el teclado cambia a P3
+# (antes, aplicar el perfil volvía DE FÁBRICA las G que el perfil no define:
+# otra forma de «se me reinician las teclas G»)
+i2 = ylayout.G_KEY_INDEX[2]
+fake.keymaps[2][i2 * 3:i2 * 3 + 3] = bytes((5, 1, 0))   # G2 de P3 con macro
 fake.activo = 0
 app._programa_inicio('thefinals.exe')
 assert app.motor.dueno == 'thefinals.exe'
 assert fake.activo == 2 and app.profile.get() == 2
 assert fake.lighting[2]['brightness'] == 1
 assert 'The Finals' in app.status.get()
+assert fake.keymaps[2][i2 * 3:i2 * 3 + 3] == bytes((5, 1, 0)), \
+    fake.keymaps[2][i2 * 3:i2 * 3 + 3]   # la G2 que el perfil no define: intacta
 # minimizar o cambiar de ventana no toca nada (no hay evento de foco)
 
 # otro programa con perfil: se queda en cola

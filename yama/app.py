@@ -44,7 +44,13 @@ class App(ttk.Frame):
         reload_names()          # nombres de efectos ajustados por el usuario
         layout.cargar_grupos_extra()   # grupos guardados (p. ej. «Multimedia»)
 
-        self.profile = tk.IntVar(value=0)
+        # el perfil a editar se recuerda entre sesiones: la marca de activo
+        # del teclado no es de fiar para esto (ver read_active_profile)
+        ajustes = cargar_ajustes()
+        perfil = ajustes.get("perfil", 0)
+        if not isinstance(perfil, int) or not 0 <= perfil < device.PROFILES:
+            perfil = 0
+        self.profile = tk.IntVar(value=perfil)
         self.lighting = [None] * device.PROFILES
         self.colors = [[(0, 0, 0)] * device.LED_COUNT for _ in range(device.PROFILES)]
         self.secciones = [None] * device.PROFILES     # secciones de teclas (o None)
@@ -72,7 +78,7 @@ class App(ttk.Frame):
 
         top = ttk.Frame(self, padding=(10, 8))
         top.pack(fill="x")
-        ttk.Label(top, text="Perfil:").pack(side="left")
+        ttk.Label(top, text="Perfil a editar:").pack(side="left")
         for p in range(device.PROFILES):
             ttk.Radiobutton(top, text=f"P{p + 1}", value=p, variable=self.profile,
                             command=self._profile_changed).pack(side="left", padx=4)
@@ -182,12 +188,21 @@ class App(ttk.Frame):
                 is_macro = entry[0] == 0x05 and entry[1] == 0x01
                 self.assign[p][n] = entry[2] if is_macro else None
         self._separar_macros_de_accion()
-        self.profile.set(active)
         self._macros_sucias = False
         self._macros_leidas = True
         self._profile_changed()
         self._refresh_macro_list()
-        self.status.set(f"Leído del teclado. Perfil activo: P{active + 1}.")
+        editando = self.profile.get()
+        if active != editando:
+            # la marca (byte 0x11) es la que dejó el software al activar un
+            # perfil; no cambia al cambiar de perfil con las teclas del
+            # teclado, así que aquí solo se avisa de ella, sin mover el editor
+            self.status.set(
+                f"Leído del teclado. El teclado tiene guardada la marca de activo "
+                f"en P{active + 1} (se pone al activar un perfil desde el "
+                f"software o al arrancar el PC); editas P{editando + 1}.")
+        else:
+            self.status.set(f"Leído del teclado. Perfil activo: P{active + 1}.")
 
     def _separar_macros_de_accion(self):
         """Saca de la lista las macros de disparo (se regeneran solas) y
@@ -218,6 +233,9 @@ class App(ttk.Frame):
                 self.assign[int(perfil)][int(n)] = "accion:" + iden
 
     def _profile_changed(self):
+        ajustes = cargar_ajustes()
+        ajustes["perfil"] = self.profile.get()
+        guardar_ajustes(ajustes)
         self.lighting_tab.show()
         self._show_assignments()
 
@@ -317,9 +335,10 @@ class App(ttk.Frame):
             self.g_boxes[n] = box
         ttk.Label(right, wraplength=470, justify="left",
                   text="«De fábrica» deja la G como viene. Las asignaciones son por perfil "
-                       "(P1, P2, P3). Abajo, las acciones del software: abren programas, "
-                       "repiten una pulsación o escriben un texto solo si su programa está "
-                       "corriendo, mientras el programa esté abierto.").grid(
+                       "(P1, P2, P3): si en el teclado usas otro perfil, pon la macro o "
+                       "acción también allí. Abajo, las acciones del software: abren "
+                       "programas, repiten una pulsación o escriben un texto solo si su "
+                       "programa está corriendo, mientras el programa esté abierto.").grid(
             row=5, column=0, columnspan=6, sticky="w", pady=(4, 8))
 
         acciones_marco = ttk.LabelFrame(right, text="Acciones del software", padding=(8, 6))
@@ -834,11 +853,17 @@ class App(ttk.Frame):
         self._show_macro()
         self.status.set("Asignación cambiada: falta «Guardar macros en el teclado».")
 
-    def _entradas_g(self, p: int, g_del_perfil: dict | None = None) -> dict[int, bytes]:
+    def _entradas_g(self, p: int, g_del_perfil: dict | None = None,
+                    tocar_fabrica: bool = True) -> dict[int, bytes]:
         """Las entradas del mapa de teclas para las G del perfil p.
 
         Las acciones del software mandan sobre lo que diga el perfil: si una
         tecla G tiene una acción en este perfil, va su macro de disparo.
+
+        Con ``tocar_fabrica`` en False NO se escribe la entrada de fábrica
+        de las G sin asignación: se usan para aplicar un perfil guardado,
+        que así no pisa las macros que el usuario tenga puestas fuera del
+        perfil (antes las volvía de fábrica en cada arranque del juego).
         """
         usadas = self.acciones.usadas()
         auto_indices = {a["id"]: len(self.macros) + i
@@ -850,22 +875,26 @@ class App(ttk.Frame):
             if accion is not None and accion["id"] in auto_indices:
                 entries[idx] = layout.g_macro_entry(auto_indices[accion["id"]])
                 continue
-            want = g_del_perfil.get(str(n))
+            # las claves llegan como número (self.assign) o como texto (los
+            # "g" de los perfiles guardados): buscar de las dos formas
+            want = g_del_perfil.get(n, g_del_perfil.get(str(n)))
             if not isinstance(want, int) or not 0 <= want <= 255:
                 want = None
-            entries[idx] = (layout.g_macro_entry(want) if want is not None
-                            else layout.g_default_entry(n))
+            if want is not None:
+                entries[idx] = layout.g_macro_entry(want)
+            elif tocar_fabrica:
+                entries[idx] = layout.g_default_entry(n)
         return entries
 
     def _escribir_macros(self, kb):
         """Escribe en el teclado las macros normales + las de disparo.
 
         Si las macros del teclado nunca se pudieron leer (p. ej. se conectó
-        después de abrir el programa) y aquí no hay ninguna, no se escribe
-        nada: hacerlo dejaría el teclado de fábrica y borra las macros
-        guardadas. Primero hay que «Leer del teclado».
+        después de abrir el programa), no se escribe nada: hacerlo
+        reemplazaría TODAS las macros guardadas por las de aquí y dejaría
+        las teclas G de fábrica. Primero hay que «Leer del teclado».
         """
-        if not self._macros_leidas and not self.macros:
+        if not self._macros_leidas:
             raise ValueError("No he leído las macros del teclado (quizá se conectó "
                              "después de abrir el programa): pulsa «Leer del "
                              "teclado» primero, para no borrar las que ya tiene.")
@@ -1316,7 +1345,9 @@ class App(ttk.Frame):
 
         ttk.Label(cuerpo, text="Texto que escribe\n(queda oculto)").grid(
             row=2, column=0, sticky="nw", pady=(8, 0))
-        texto_var = tk.StringVar(value=accion["texto"] if accion else "")
+        # los saltos de línea se muestran como \n (el campo es de una línea)
+        texto_var = tk.StringVar(
+            value=acciones.mostrar_escapes(accion["texto"]) if accion else "")
         texto_entry = ttk.Entry(cuerpo, textvariable=texto_var, width=34, show="•")
         texto_entry.grid(row=2, column=1, sticky="w", padx=6, pady=(8, 0))
         mostrar = tk.BooleanVar(value=False)
@@ -1362,9 +1393,12 @@ class App(ttk.Frame):
 
         combo.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Label(cuerpo, foreground="#a0a0a0", wraplength=420, justify="left", text=(
-            "Al pulsar la tecla G: si el programa está corriendo, el texto se escribe "
-            "de golpe en la ventana que esté al frente (sin la demora de una macro y "
-            "sin pasar por el portapapeles); si no está corriendo, no escribe nada.")).grid(
+            "En el texto puedes escribir \\n para un Enter y \\t para un Tab "
+            "(por ejemplo usuario, Tab y contraseña en el mismo texto). Al "
+            "pulsar la tecla G: si el "
+            "programa está corriendo, el texto se escribe de golpe en la "
+            "ventana que esté al frente (sin la demora de una macro y sin "
+            "pasar por el portapapeles); si no está corriendo, no escribe nada.")).grid(
             row=6, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         error = ttk.Label(cuerpo, text="", foreground="#ff8a80")
@@ -1374,7 +1408,8 @@ class App(ttk.Frame):
             item = self.acciones.sanitize({
                 "id": accion["id"] if accion else None,
                 "tipo": "texto", "nombre": nombre_var.get().strip(),
-                "programa": programa_var.get(), "texto": texto_var.get(),
+                "programa": programa_var.get(),
+                "texto": acciones.convertir_escapes(texto_var.get()),
                 "teclas": teclas})
             if item is None:
                 error.configure(text="Falta el nombre, el programa, el texto o la tecla "
@@ -2060,7 +2095,7 @@ class App(ttk.Frame):
                     colores = [tuple(c) for c in data["colores"]]
                     if kb.read_colors(p) != colores:
                         kb.write_colors(p, colores)
-            entries = self._entradas_g(p, data.get("g") or {})
+            entries = self._entradas_g(p, data.get("g") or {}, tocar_fabrica=False)
             if self._macros_sucias:
                 self._escribir_macros(kb)
             kb.write_keymap_entries(p, entries)

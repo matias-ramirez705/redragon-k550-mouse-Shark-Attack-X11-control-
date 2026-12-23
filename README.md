@@ -30,12 +30,24 @@ en Windows. Reemplaza al programa oficial de Redragon y corrige sus fallas.
 > al frente (sin la demora de una macro y sin pasar por el portapapeles);
 > si no está corriendo, la tecla no escribe nada.
 >
-> **Arreglado: borrar una macro ya no da errores cuando una tecla G tiene
-> una acción.** Antes, borrar una macro (por ejemplo una vacía) saltaba
-> «TypeError: '>' not supported between instances of 'str' and 'int'» y la
-> lista quedaba mostrando la macro ya borrada, que al clicarla de nuevo daba
-> «IndexError: list index out of range». Ahora se borra bien, la lista queda
-> al día y las demás asignaciones se recolocan sin tocarse las acciones.
+> **Arreglado: las macros de las teclas G se escriben de verdad.** Al
+> «Guardar macros en el teclado» las asignaciones normales (una macro en
+> G3, G12…) se buscaban mal por dentro y **la G quedaba de fábrica**:
+> era el «me reinicia las teclas G» y el «no se aplica la macro en G12».
+> Además, aplicar un perfil (o que arranque el juego de un perfil) ya no
+> vuelve de fábrica las G que ese perfil no define, y guardar exige haber
+> leído el teclado (nunca pisa lo que no se leyó).
+>
+> **Arreglado: el editor ya no salta a P3.** El byte 0x11 del teclado es la
+> marca de «activo» que **deja el software** (y con la que arranca el PC);
+> cambiar de perfil con las teclas P del teclado no la actualiza, así que
+> quedaba clavada (p. ej. en P3) y el programa «saltaba» a ella al abrir y
+> al leer. Ahora el perfil a editar se elige arriba (P1–P3) y se recuerda
+> entre sesiones; la marca solo se avisa en la barra de estado.
+>
+> **Nuevo: `\n` y `\t` en la acción «Texto…».** En el texto puedes escribir
+> `\n` para un Enter y `\t` para un Tab (usuario + Tab + contraseña en un
+> solo texto); al editarla se ven como los escribiste.
 >
 > **Nuevo: el perfil del programa se carga al arrancar y al cerrarse
 > aplica el que elijas.** Cada perfil con nombre trae su programa y su
@@ -306,6 +318,8 @@ nuevo: si cambias un color, el teclado recibe la foto nueva.
 - El teclado tiene **3.072 bytes** para todas las macros juntas, unas 350 pulsaciones simples.
   Abajo de la lista ves cuánto llevas usado.
 - Las asignaciones son **por perfil** (P1, P2, P3): cada P puede tener su macro en cada G.
+  Ojo: la macro queda en el perfil que estés editando (el de arriba, «Perfil a editar»):
+  si en el teclado usas otro, ponla también allí.
 
 #### Clics del mouse dentro de una macro («Insertar botón…»)
 
@@ -349,7 +363,9 @@ hace este programa por él, en dos partes que encajan solas:
 - **Texto…** crea una acción que **escribe un texto solo si su programa está
   corriendo**: eliges el .exe (de los que están en ejecución, o examinando el
   disco) y el texto, que queda **oculto** como una contraseña (puedes
-  «Mostrar»lo). Al pulsar la tecla G: si el programa está corriendo, el texto
+  «Mostrar»lo). En el texto puedes escribir `\n` para un **Enter** y `\t`
+  para un **Tab** (por ejemplo usuario, Tab y contraseña en un solo texto).
+  Al pulsar la tecla G: si el programa está corriendo, el texto
   **se escribe de golpe** en la ventana que esté al frente — sin la demora de
   una macro grabada en el teclado y sin pasar por el portapapeles —; si no
   está corriendo, la tecla no escribe nada. Pensado para dejar la contraseña

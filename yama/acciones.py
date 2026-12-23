@@ -218,6 +218,35 @@ def corre_programa(accion: dict, corriendo) -> bool:
     return str(accion.get("programa") or "").lower() in corriendo
 
 
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r"}
+
+
+def convertir_escapes(texto: str) -> str:
+    """Los escapes escritos a mano: «\\n» → Enter, «\\t» → Tab, «\\r» → retorno.
+
+    El campo del diálogo es de una línea, así que los saltos de línea se
+    escriben literalmente con dos caracteres («\\» y «n») y aquí se
+    convierten al carácter de verdad. Cualquier otra barra va tal cual.
+    """
+    out = []
+    i = 0
+    while i < len(texto):
+        ch = texto[i]
+        if ch == "\\" and i + 1 < len(texto) and texto[i + 1] in _ESCAPES:
+            out.append(_ESCAPES[texto[i + 1]])
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def mostrar_escapes(texto: str) -> str:
+    """Al revés que ``convertir_escapes``: para mostrar el texto en el campo."""
+    return (texto.replace("\r", "\\r").replace("\n", "\\n")
+                 .replace("\t", "\\t"))
+
+
 class Acciones:
     """Las acciones del software y qué tecla G las dispara, por perfil.
 

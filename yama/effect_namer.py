@@ -158,7 +158,7 @@ class EffectNamer(tk.Toplevel):
         self._fill(select_code=code)
 
     def _test(self, code=None):
-        """Escribe el efecto en el perfil activo, con lo que hay en el editor."""
+        """Escribe el efecto en el perfil que editas, con lo que hay en el editor."""
         code = self._selected() if code is None else code
         if code is None:
             return
@@ -166,13 +166,17 @@ class EffectNamer(tk.Toplevel):
         params["mode"] = code
 
         def write(kb):
-            active = kb.read_active_profile()
-            kb.write_lighting(active, **params)
-            return active
+            # el perfil editado (el de arriba, P1–P3), no la marca de activo
+            # del teclado: esa no cambia al cambiar de perfil con las teclas
+            # del teclado y puede estar clavada en otro
+            p = self.tab.app.profile.get()
+            kb.write_lighting(p, **params)
+            return p
 
-        active = self.tab.app.with_keyboard(write, parent=self)
-        if active:
-            self.hint.configure(text=f"Aplicado en el perfil P{active + 1}: míralo en el teclado.")
+        p = self.tab.app.with_keyboard(write, parent=self)
+        if isinstance(p, int):
+            self.hint.configure(
+                text=f"Aplicado en el perfil P{p + 1} (el que editas): míralo en el teclado.")
 
     def _test_manual(self):
         text = self.code_var.get().strip().lower()
@@ -194,18 +198,21 @@ class EffectNamer(tk.Toplevel):
                 "nombre arriba y «Guardar nombre» lo agrega a la lista."))
 
     def _read_active(self):
-        """Dice qué código de efecto está activo en el teclado ahora mismo."""
+        """Dice qué código de efecto tiene el perfil que editas."""
         def read(kb):
-            active = kb.read_active_profile()
-            return kb.read_lighting(active)["mode"]
+            p = self.tab.app.profile.get()   # el perfil editado, no la marca
+            return kb.read_lighting(p)["mode"], p
 
-        code = self.tab.app.with_keyboard(read, parent=self)
-        if code is None:
+        res = self.tab.app.with_keyboard(read, parent=self)
+        if not isinstance(res, tuple):
             return
+        code, p = res
         if code in BY_CODE:
             self._fill(select_code=code)
-            self.hint.configure(text=f"El teclado está ahora con 0x{code:02X} «{BY_CODE[code].name}».")
+            self.hint.configure(
+                text=f"El perfil que editas (P{p + 1}) está ahora con "
+                     f"0x{code:02X} «{BY_CODE[code].name}».")
         else:
             self.hint.configure(text=(
-                f"El teclado reporta el efecto 0x{code:02X}, que no está en la lista. "
-                "Si quieres tenerlo, ponle nombre y «Guardar nombre»."))
+                f"El perfil que editas (P{p + 1}) reporta el efecto 0x{code:02X}, que no "
+                "está en la lista. Si quieres tenerlo, ponle nombre y «Guardar nombre»."))
